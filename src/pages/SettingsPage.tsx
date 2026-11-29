@@ -5,7 +5,8 @@ import { useEffect, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { api } from "../api";
 import { LOCALES } from "../i18n";
-import type { AppConfig } from "../types";
+import { useOverlayPrefs } from "../hooks/useOverlayPrefs";
+import type { AppConfig, OverlayMode } from "../types";
 
 interface Props {
   onLocaleChange?: (locale: string) => void;
@@ -15,6 +16,10 @@ export function SettingsPage({ onLocaleChange }: Props) {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [paths, setPaths] = useState<{ config: string; data: string } | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  const overlay = useOverlayPrefs();
+  const [overlayError, setOverlayError] = useState<string | null>(null);
+  const overlayCall = (p: Promise<void>) =>
+    p.then(() => setOverlayError(null)).catch((e) => setOverlayError(String(e)));
 
   useEffect(() => {
     api.getConfig().then(setConfig);
@@ -35,6 +40,48 @@ export function SettingsPage({ onLocaleChange }: Props) {
   return (
     <div class="space-y-6 pb-20">
       <h2 class="text-lg font-semibold">Settings</h2>
+
+      {/* Mini overlay window (desktop only) */}
+      {overlay && (
+        <Section title="Mini overlay">
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-sm text-white/70">
+              Small always-visible window with your heart rate. Drag to move, drag edges to
+              resize, right-click for options.
+            </span>
+            <button
+              type="button"
+              class="shrink-0 rounded-md bg-white/10 px-3 py-1.5 text-sm hover:bg-white/15"
+              onClick={() => overlayCall(overlay.open ? api.overlayClose() : api.overlayOpen())}
+            >
+              {overlay.open ? "Close overlay" : "Open overlay"}
+            </button>
+          </div>
+          <Field label="Layout">
+            <select
+              class="w-full rounded-md bg-white/10 px-3 py-1.5 text-sm"
+              value={overlay.mode}
+              onChange={(e) =>
+                overlayCall(api.overlaySetMode(e.currentTarget.value as OverlayMode))
+              }
+            >
+              <option value="compact">Compact (BPM + heart)</option>
+              <option value="expanded">Expanded (adds min/avg/max and graph)</option>
+            </select>
+          </Field>
+          <Toggle
+            label="Always on top of other windows"
+            value={overlay.always_on_top}
+            onChange={(v) => overlayCall(api.overlaySetPinned(v))}
+          />
+          <Toggle
+            label="Click-through (mouse passes through; turn off here)"
+            value={overlay.click_through}
+            onChange={(v) => overlayCall(api.overlaySetClickThrough(v))}
+          />
+          {overlayError && <div class="text-xs text-red-400">{overlayError}</div>}
+        </Section>
+      )}
 
       {/* General */}
       <Section title="General">

@@ -37,6 +37,13 @@ body {
   }
 }
 
+/* The native overlay window is transparent; only its own card is painted. */
+html.overlay-window,
+html.overlay-window body {
+  background: transparent;
+  overflow: hidden;
+}
+
 /* Pulse animation for heart icon - fires once per incoming sample */
 @keyframes heartkick-pulse {
   0% {

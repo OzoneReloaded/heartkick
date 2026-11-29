@@ -77,3 +77,12 @@ export interface AppConfig {
     overlay: { enabled: boolean; bind: string };
   };
 }
+
+export type OverlayMode = "compact" | "expanded";
+
+export interface OverlayPrefs {
+  open: boolean;
+  mode: OverlayMode;
+  always_on_top: boolean;
+  click_through: boolean;
+}
