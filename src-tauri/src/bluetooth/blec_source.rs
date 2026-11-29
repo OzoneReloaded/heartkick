@@ -154,9 +154,18 @@ mod desktop {
         // of a device we may already know about and incurs an extra properties()
         // round-trip that slows discovery.
         let found_result: Result<Peripheral> = timeout(Duration::from_secs(10), async {
+            // The adapter may already know the device (from an earlier scan or
+            // another app); a new scan then never emits DeviceDiscovered for it.
+            for p in adapter.peripherals().await.unwrap_or_default() {
+                if let Ok(Some(props)) = p.properties().await {
+                    if props.address == target {
+                        return Ok(p);
+                    }
+                }
+            }
             loop {
                 match events.next().await {
-                    Some(CentralEvent::DeviceDiscovered(id)) => {
+                    Some(CentralEvent::DeviceDiscovered(id) | CentralEvent::DeviceUpdated(id)) => {
                         if let Ok(p) = adapter.peripheral(&id).await {
                             if let Some(props) = p.properties().await.ok().flatten() {
                                 if props.address == target {
