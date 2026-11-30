@@ -54,7 +54,7 @@ pub fn run() {
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)
                 if window.label() == overlay_window::LABEL =>
             {
-                overlay_window::capture_rect(tauri::Manager::app_handle(window));
+                overlay_window::track(tauri::Manager::app_handle(window), event);
             }
             // Closing the main window quits the app even if the overlay is open.
             tauri::WindowEvent::Destroyed if window.label() == "main" => {

@@ -100,7 +100,7 @@ impl OverlayState {
         let path = config_dir.join("overlay.json");
         let prefs = std::fs::read_to_string(&path)
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
             .unwrap_or_default();
         Self {
             prefs: Arc::new(Mutex::new(prefs)),
@@ -184,31 +184,41 @@ mod imp {
         }
     }
 
-    /// Remember the live window rect for the current mode (in memory only).
-    pub fn capture_rect(app: &AppHandle) {
-        let (Some(win), Some(state)) = (
-            app.get_webview_window(LABEL),
-            app.try_state::<OverlayState>(),
-        ) else {
-            return;
-        };
-        let (Ok(pos), Ok(size)) = (win.outer_position(), win.inner_size()) else {
+    /// Record geometry from window-event payloads. Deliberately touches no
+    /// window or window-manager state: it runs on the main thread inside the
+    /// event loop (including while the window is still being created), where
+    /// any lookup could deadlock.
+    pub fn track(app: &AppHandle, event: &tauri::WindowEvent) {
+        let Some(state) = app.try_state::<OverlayState>() else {
             return;
         };
         let mut prefs = state.prefs.lock();
         let mode = prefs.mode;
-        *prefs.rect_mut(mode) = Some(Rect {
-            x: pos.x,
-            y: pos.y,
-            w: size.width,
-            h: size.height,
-        });
+        let (dw, dh) = mode.default_size();
+        let slot = prefs.rect_mut(mode);
+        match event {
+            tauri::WindowEvent::Moved(p) => {
+                // Minimised windows report huge negative coordinates.
+                if p.x > -10_000 && p.y > -10_000 {
+                    let r = slot.get_or_insert(Rect { x: p.x, y: p.y, w: dw, h: dh });
+                    r.x = p.x;
+                    r.y = p.y;
+                }
+            }
+            tauri::WindowEvent::Resized(sz) if sz.width > 0 && sz.height > 0 => {
+                let r = slot.get_or_insert(Rect { x: 0, y: 0, w: sz.width, h: sz.height });
+                r.w = sz.width;
+                r.h = sz.height;
+            }
+            _ => {}
+        }
     }
 
     pub fn open(app: &AppHandle, state: &OverlayState) -> Result<(), String> {
         if let Some(win) = app.get_webview_window(LABEL) {
             win.show().map_err(|e| e.to_string())?;
-            let _ = win.set_always_on_top(state.prefs.lock().always_on_top);
+            let pinned = state.prefs.lock().always_on_top;
+            let _ = win.set_always_on_top(pinned);
         } else {
             let prefs = state.prefs.lock().clone();
             let (w, h) = prefs
@@ -218,7 +228,7 @@ mod imp {
             let win = WebviewWindowBuilder::new(
                 app,
                 LABEL,
-                WebviewUrl::App("index.html#overlay".into()),
+                WebviewUrl::App("index.html".into()),
             )
             .title("heartkick overlay")
             .decorations(false)
@@ -242,7 +252,6 @@ mod imp {
     }
 
     pub fn close(app: &AppHandle, state: &OverlayState) -> Result<(), String> {
-        capture_rect(app);
         state.prefs.lock().open = false;
         state.save();
         if let Some(win) = app.get_webview_window(LABEL) {
@@ -253,7 +262,6 @@ mod imp {
     }
 
     pub fn set_mode(app: &AppHandle, state: &OverlayState, mode: Mode) -> Result<(), String> {
-        capture_rect(app);
         {
             let mut prefs = state.prefs.lock();
             if prefs.mode == mode {
@@ -374,7 +382,7 @@ mod imp {
 }
 
 #[cfg(desktop)]
-pub use imp::{capture_rect, on_menu_event};
+pub use imp::{on_menu_event, track};
 
 // ---------------------------------------------------------------------------
 // Commands (present on every platform; mobile just reports unsupported)
@@ -389,7 +397,7 @@ pub fn overlay_get_prefs(state: State<'_, OverlayState>) -> Prefs {
 }
 
 #[tauri::command]
-pub fn overlay_open(app: AppHandle, state: State<'_, OverlayState>) -> Result<(), String> {
+pub async fn overlay_open(app: AppHandle, state: State<'_, OverlayState>) -> Result<(), String> {
     #[cfg(desktop)]
     return imp::open(&app, &state);
     #[cfg(mobile)]
@@ -400,7 +408,7 @@ pub fn overlay_open(app: AppHandle, state: State<'_, OverlayState>) -> Result<()
 }
 
 #[tauri::command]
-pub fn overlay_close(app: AppHandle, state: State<'_, OverlayState>) -> Result<(), String> {
+pub async fn overlay_close(app: AppHandle, state: State<'_, OverlayState>) -> Result<(), String> {
     #[cfg(desktop)]
     return imp::close(&app, &state);
     #[cfg(mobile)]
@@ -411,7 +419,7 @@ pub fn overlay_close(app: AppHandle, state: State<'_, OverlayState>) -> Result<(
 }
 
 #[tauri::command]
-pub fn overlay_set_mode(
+pub async fn overlay_set_mode(
     mode: Mode,
     app: AppHandle,
     state: State<'_, OverlayState>,
@@ -426,7 +434,7 @@ pub fn overlay_set_mode(
 }
 
 #[tauri::command]
-pub fn overlay_set_pinned(
+pub async fn overlay_set_pinned(
     pinned: bool,
     app: AppHandle,
     state: State<'_, OverlayState>,
@@ -441,7 +449,7 @@ pub fn overlay_set_pinned(
 }
 
 #[tauri::command]
-pub fn overlay_set_click_through(
+pub async fn overlay_set_click_through(
     enabled: bool,
     app: AppHandle,
     state: State<'_, OverlayState>,
@@ -456,7 +464,7 @@ pub fn overlay_set_click_through(
 }
 
 #[tauri::command]
-pub fn overlay_start_drag(app: AppHandle) -> Result<(), String> {
+pub async fn overlay_start_drag(app: AppHandle) -> Result<(), String> {
     #[cfg(desktop)]
     return imp::start_drag(&app);
     #[cfg(mobile)]
@@ -467,7 +475,7 @@ pub fn overlay_start_drag(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn overlay_context_menu(app: AppHandle, state: State<'_, OverlayState>) -> Result<(), String> {
+pub async fn overlay_context_menu(app: AppHandle, state: State<'_, OverlayState>) -> Result<(), String> {
     #[cfg(desktop)]
     return imp::popup_menu(&app, &state);
     #[cfg(mobile)]
@@ -483,9 +491,12 @@ pub fn restore(app: &AppHandle) {
     if let Some(state) = app.try_state::<OverlayState>() {
         let state = state.inner().clone();
         if state.should_reopen() {
-            if let Err(e) = imp::open(app, &state) {
-                tracing::warn!("restoring overlay: {e}");
-            }
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = imp::open(&app, &state) {
+                    tracing::warn!("restoring overlay: {e}");
+                }
+            });
         }
     }
 }
@@ -493,7 +504,6 @@ pub fn restore(app: &AppHandle) {
 /// Persist the in-memory geometry (called on window events and at exit).
 pub fn persist(app: &AppHandle) {
     #[cfg(desktop)]
-    capture_rect(app);
     if let Some(state) = app.try_state::<OverlayState>() {
         state.save();
     }
